@@ -61,10 +61,10 @@ jobs:
             os: ubuntu-22.04
             asset: pdfium-linux-x64.tgz
           - target: aarch64-apple-darwin
-            os: macos-latest
+            os: macos-15
             asset: pdfium-mac-arm64.tgz
           - target: x86_64-apple-darwin
-            os: macos-latest
+            os: macos-15-intel
             asset: pdfium-mac-x64.tgz
           - target: x86_64-pc-windows-msvc
             os: windows-latest
