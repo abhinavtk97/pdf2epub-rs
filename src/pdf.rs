@@ -92,50 +92,98 @@ fn first_existing_file(candidates: &[PathBuf]) -> Option<PathBuf> {
 }
 
 pub fn locate_pdfium_lib(cli_arg: Option<&str>) -> Result<PathBuf, String> {
-    // An explicit --pdfium-lib path must exist: silently falling back to a
-    // different library would hide configuration mistakes.
+    locate_pdfium_lib_with_options(cli_arg, false)
+}
+
+/// Locate PDFium in strict precedence order:
+/// 1. explicit `--pdfium-lib PATH`, 2. explicit `PDFIUM_PATH`, 3. bundled
+/// library beside the executable, 4. vendored source-tree paths, 5. verified
+/// per-user cache, 6. pinned automatic download, then 7. a clear error.
+///
+/// Explicit paths never trigger a download or fall back to another location.
+pub fn locate_pdfium_lib_with_options(
+    cli_arg: Option<&str>,
+    no_download: bool,
+) -> Result<PathBuf, String> {
+    // 1. An explicit --pdfium-lib path must exist: silently falling back to a
+    // different library or downloading would hide configuration mistakes.
     if let Some(p) = cli_arg {
         let path = PathBuf::from(p);
         if path.is_file() {
             return Ok(path);
         }
         return Err(format!(
-            "PDFium library not found at --pdfium-lib path: {} (set PDFIUM_PATH or run scripts/fetch-pdfium.sh)",
+            "PDFium library not found at --pdfium-lib path: {} (explicit paths are never auto-downloaded; fix the path or use a local file with PDFIUM_PATH)",
             path.display()
         ));
     }
+
+    // 2. PDFIUM_PATH has the same explicit semantics: invalid path is an
+    // error and never triggers automatic download.
+    if let Ok(raw) = std::env::var("PDFIUM_PATH") {
+        if !raw.trim().is_empty() {
+            let path = PathBuf::from(raw);
+            if path.is_file() {
+                return Ok(path);
+            }
+            return Err(format!(
+                "PDFium library not found at PDFIUM_PATH path: {} (explicit paths are never auto-downloaded; fix or unset PDFIUM_PATH to use a bundled/vendored library, the cache, or automatic download)",
+                path.display()
+            ));
+        }
+    }
+
     let names = platform_pdfium_lib_names();
-    let env_path = std::env::var("PDFIUM_PATH")
-        .ok()
-        .filter(|p| !p.trim().is_empty())
-        .map(PathBuf::from);
     let exe_dir = std::env::current_exe()
         .ok()
         .and_then(|exe| exe.parent().map(Path::to_path_buf));
-    let mut candidates = pdfium_lib_candidates(
-        names,
-        env_path.as_deref(),
-        exe_dir.as_deref(),
-        Some(Path::new(env!("CARGO_MANIFEST_DIR"))),
-    );
+
+    // 3. Bundled release archives place the library beside the executable;
+    // this always wins over the cache and never touches the network.
+    if let Some(dir) = exe_dir.as_deref() {
+        for name in names {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+
+    // 4. Vendored source-tree locations (plus legacy rust/vendor paths).
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    for name in names {
+        candidates.push(PathBuf::from("vendor/pdfium/lib").join(name));
+        candidates.push(PathBuf::from("vendor/pdfium").join(name));
+        candidates.push(PathBuf::from("rust/vendor/pdfium/lib").join(name));
+        candidates.push(manifest_dir.join("vendor/pdfium/lib").join(name));
+        candidates.push(manifest_dir.join("vendor/pdfium").join(name));
+        candidates.push(manifest_dir.join("rust/vendor/pdfium/lib").join(name));
+        if let Some(dir) = exe_dir.as_deref() {
+            candidates.push(dir.join("vendor/pdfium/lib").join(name));
+            candidates.push(dir.join("../vendor/pdfium/lib").join(name));
+            candidates.push(dir.join("../../vendor/pdfium/lib").join(name));
+        }
+        candidates.push(PathBuf::from(name));
+    }
     if let Some(found) = first_existing_file(&candidates) {
         return Ok(found);
     }
-    // Last resort: platform library name via the system loader.
-    if let Ok(name) = std::panic::catch_unwind(|| Pdfium::pdfium_platform_library_name().to_string_lossy().to_string()) {
-        let candidate = PathBuf::from(&name);
-        if !candidates.contains(&candidate) {
-            candidates.push(candidate);
-        }
-        if let Some(found) = first_existing_file(&candidates) {
-            return Ok(found);
-        }
+
+    // 5-7. Verified per-user cache, pinned automatic download (unless opted
+    // out), or a clear error with cache path and actionable instructions.
+    match crate::pdfium_fetch::ensure_cached_pdfium_for_host(no_download) {
+        Ok(path) => Ok(path),
+        Err(e) => Err(format!(
+            "{}. Local library search also tried: {}",
+            e,
+            candidates
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
     }
-    Err(format!(
-        "Could not locate {}. Set PDFIUM_PATH or --pdfium-lib, or run scripts/fetch-pdfium.sh. Tried: {}",
-        names[0],
-        candidates.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
-    ))
 }
 
 pub fn doc_info(doc: &PdfDocument) -> DocInfo {

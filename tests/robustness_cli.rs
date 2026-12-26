@@ -3,7 +3,7 @@ mod support;
 use std::time::Instant;
 use support::crypto::{encrypted_rc4_pdf, md5, rc4};
 use support::harness::{
-    convert_err, convert_ok, read_markdown, run_pdf, run_raw, TempDir,
+    bin, convert_err, convert_ok, read_markdown, run_pdf, run_raw, TempDir,
 };
 use support::pdf::{Font, OutlineEntry, PdfBuilder};
 use support::validate::{validate_markdown, validate_outputs, validate_report};
@@ -29,7 +29,8 @@ fn test_cli_help_usage_errors_and_conflicting_modes() {
     for opt in [
         "--title", "--author", "--language", "--markdown-only", "--epub-only",
         "--keep-contents", "--max-pages", "--start-page", "--pdfium-lib",
-        "--ai-fallback", "--ai-command", "--ai-backend", "--fallback-dpi",
+        "--no-download", "--ai-fallback", "--ai-command", "--ai-backend",
+        "--fallback-dpi",
     ] {
         assert!(stdout.contains(opt), "help missing {}", opt);
     }
@@ -337,4 +338,299 @@ fn test_large_synthetic_pdf_converts_within_generous_time_bound() {
     assert!(md.contains("SCALE_PAGE_0200"), "last page text missing");
     assert!(md.contains("# Scale Part 8"), "last section heading missing");
     validate_outputs(&out, &input, false);
+}
+
+
+#[test]
+fn test_explicit_missing_library_paths_never_download_or_create_cache() {
+    let tmp = TempDir::new("explicit_no_cache");
+    let input = tmp.write("sample.pdf", &simple_pdf());
+    let out = tmp.join("out_explicit");
+    let cache = tmp.join("cache_should_not_exist");
+    let missing = tmp.join("no_such_libpdfium.so");
+
+    let r = std::process::Command::new(bin())
+        .arg(&input)
+        .arg(&out)
+        .arg("--pdfium-lib")
+        .arg(&missing)
+        .env("PDF2EPUB_CACHE_DIR", &cache)
+        .env_remove("PDFIUM_PATH")
+        .env_remove("PDF2EPUB_NO_DOWNLOAD")
+        .output()
+        .expect("run binary");
+    assert!(!r.status.success());
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert!(stderr.contains("PDFium library not found at --pdfium-lib path"), "stderr={}", stderr);
+    assert!(stderr.contains(missing.to_string_lossy().as_ref()), "stderr={}", stderr);
+    assert!(!String::from_utf8_lossy(&r.stdout).contains("Converted"));
+    assert!(!cache.exists(), "explicit --pdfium-lib must not create the cache or download");
+
+    let out2 = tmp.join("out_env");
+    let r2 = std::process::Command::new(bin())
+        .arg(&input)
+        .arg(&out2)
+        .env("PDFIUM_PATH", &missing)
+        .env("PDF2EPUB_CACHE_DIR", &cache)
+        .env_remove("PDF2EPUB_NO_DOWNLOAD")
+        .output()
+        .expect("run binary");
+    assert!(!r2.status.success());
+    let stderr2 = String::from_utf8_lossy(&r2.stderr);
+    assert!(stderr2.contains("PDFium library not found at PDFIUM_PATH path"), "stderr={}", stderr2);
+    assert!(stderr2.contains(missing.to_string_lossy().as_ref()), "stderr={}", stderr2);
+    assert!(!String::from_utf8_lossy(&r2.stdout).contains("Converted"));
+    assert!(!cache.exists(), "invalid PDFIUM_PATH must not create the cache or download");
+    assert!(!out.join("conversion-report.json").exists());
+    assert!(!out2.join("conversion-report.json").exists());
+}
+
+#[test]
+fn test_no_download_flag_and_env_without_library_error_cleanly() {
+    if support::harness::pdfium_lib().is_some() {
+        eprintln!("SKIP test_no_download_flag_and_env_without_library_error_cleanly: local PDFium present");
+        return;
+    }
+    let tmp = TempDir::new("no_download_missing");
+    let input = tmp.write("sample.pdf", &simple_pdf());
+    let cache = tmp.join("cache_should_not_exist");
+
+    let out = tmp.join("out_flag");
+    let r = std::process::Command::new(bin())
+        .arg(&input)
+        .arg(&out)
+        .arg("--no-download")
+        .env("PDF2EPUB_CACHE_DIR", &cache)
+        .env_remove("PDFIUM_PATH")
+        .env_remove("PDF2EPUB_NO_DOWNLOAD")
+        .env_remove("PDF2EPUB_PDFIUM_URL")
+        .env_remove("PDF2EPUB_PDFIUM_SHA256")
+        .env_remove("PDF2EPUB_PDFIUM_LIB_SHA256")
+        .current_dir(tmp.path())
+        .output()
+        .expect("run binary");
+    assert!(!r.status.success());
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert!(stderr.contains("--no-download"), "stderr={}", stderr);
+    assert!(stderr.contains("--pdfium-lib"), "stderr={}", stderr);
+    assert!(stderr.contains("PDFIUM_PATH"), "stderr={}", stderr);
+    assert!(stderr.contains("Cache path checked"), "stderr={}", stderr);
+    assert!(!String::from_utf8_lossy(&r.stdout).contains("Converted"));
+    assert!(!cache.exists(), "--no-download with missing library must not create cache/download");
+    assert!(!out.join("conversion-report.json").exists());
+
+    let out2 = tmp.join("out_env");
+    let r2 = std::process::Command::new(bin())
+        .arg(&input)
+        .arg(&out2)
+        .env("PDF2EPUB_CACHE_DIR", &cache)
+        .env("PDF2EPUB_NO_DOWNLOAD", "1")
+        .env_remove("PDFIUM_PATH")
+        .env_remove("PDF2EPUB_PDFIUM_URL")
+        .env_remove("PDF2EPUB_PDFIUM_SHA256")
+        .env_remove("PDF2EPUB_PDFIUM_LIB_SHA256")
+        .current_dir(tmp.path())
+        .output()
+        .expect("run binary");
+    assert!(!r2.status.success());
+    let stderr2 = String::from_utf8_lossy(&r2.stderr);
+    assert!(stderr2.contains("PDF2EPUB_NO_DOWNLOAD"), "stderr={}", stderr2);
+    assert!(stderr2.contains("--pdfium-lib"), "stderr={}", stderr2);
+    assert!(!String::from_utf8_lossy(&r2.stdout).contains("Converted"));
+    assert!(!cache.exists());
+}
+
+#[test]
+fn test_bundled_pdfium_beside_executable_wins_over_cache() {
+    let lib_name = if cfg!(target_os = "windows") {
+        "pdfium.dll"
+    } else if cfg!(target_os = "macos") {
+        "libpdfium.dylib"
+    } else {
+        "libpdfium.so"
+    };
+    let tmp = TempDir::new("beside_exe");
+    let src_bin = std::path::PathBuf::from(bin());
+    let exe_name = src_bin
+        .file_name()
+        .expect("binary filename")
+        .to_string_lossy()
+        .to_string();
+    let bundle_dir = tmp.join("bundle");
+    std::fs::create_dir_all(&bundle_dir).unwrap();
+    let copied_bin = bundle_dir.join(&exe_name);
+    std::fs::copy(&src_bin, &copied_bin).expect("copy binary");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&copied_bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let beside_lib = bundle_dir.join(lib_name);
+    std::fs::write(&beside_lib, b"neutral-bundled-placeholder").unwrap();
+    let cache = tmp.join("cache");
+    let cached_lib = cache.join("pdfium").join("chromium-8230").join(lib_name);
+    std::fs::create_dir_all(cached_lib.parent().unwrap()).unwrap();
+    std::fs::write(&cached_lib, b"neutral-cached-placeholder").unwrap();
+
+    let input = tmp.write("sample.pdf", &simple_pdf());
+    let out = tmp.join("out");
+    let r = std::process::Command::new(&copied_bin)
+        .arg(&input)
+        .arg(&out)
+        .env("PDF2EPUB_CACHE_DIR", &cache)
+        .env("PDF2EPUB_NO_DOWNLOAD", "1")
+        .env_remove("PDFIUM_PATH")
+        .current_dir(tmp.path())
+        .output()
+        .expect("run copied binary");
+    assert!(!r.status.success(), "placeholder library must fail to bind");
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert!(
+        stderr.contains(&format!("Failed to bind libpdfium at {}", beside_lib.display())),
+        "beside-exe library should win over cache; stderr={}",
+        stderr
+    );
+    assert!(!stderr.contains("Automatic PDFium download is disabled"), "stderr={}", stderr);
+    assert!(!String::from_utf8_lossy(&r.stdout).contains("Converted"));
+}
+
+fn sha256_hex_test(data: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(data);
+    digest.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+fn raw_tar_regular_header(name: &str, size: u64) -> [u8; 512] {
+    let mut h = [0u8; 512];
+    h[..name.len()].copy_from_slice(name.as_bytes());
+    h[100..108].copy_from_slice(b"0000644\0");
+    h[108..116].copy_from_slice(b"0000000\0");
+    h[116..124].copy_from_slice(b"0000000\0");
+    let size_str = format!("{:011o}\0", size);
+    h[124..136].copy_from_slice(size_str.as_bytes());
+    h[136..148].copy_from_slice(b"00000000000\0");
+    for b in &mut h[148..156] {
+        *b = b' ';
+    }
+    h[156] = b'0';
+    h[257..263].copy_from_slice(b"ustar\0");
+    h[263..265].copy_from_slice(b"00");
+    let sum: u32 = h.iter().map(|&b| b as u32).sum();
+    let checksum = format!("{:06o}\0 ", sum);
+    h[148..156].copy_from_slice(checksum.as_bytes());
+    h
+}
+
+fn single_member_tgz(name: &str, data: &[u8]) -> Vec<u8> {
+    use flate2::write::GzEncoder;
+    use flate2::Compression;
+    use std::io::Write;
+    let mut tar = Vec::new();
+    tar.extend_from_slice(&raw_tar_regular_header(name, data.len() as u64));
+    tar.extend_from_slice(data);
+    let rem = data.len() % 512;
+    if rem != 0 {
+        tar.extend(std::iter::repeat(0u8).take(512 - rem));
+    }
+    tar.extend(std::iter::repeat(0u8).take(1024));
+    let mut enc = GzEncoder::new(Vec::new(), Compression::default());
+    enc.write_all(&tar).unwrap();
+    enc.finish().unwrap()
+}
+
+#[test]
+fn test_custom_loopback_pdfium_override_installs_cache_and_reuses_it_offline() {
+    if support::harness::pdfium_lib().is_some() {
+        eprintln!("SKIP test_custom_loopback_pdfium_override_installs_cache_and_reuses_it_offline");
+        return;
+    }
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let member = if cfg!(target_os = "windows") {
+        ("bin/pdfium.dll", "pdfium.dll")
+    } else if cfg!(target_os = "macos") {
+        ("lib/libpdfium.dylib", "libpdfium.dylib")
+    } else {
+        ("lib/libpdfium.so", "libpdfium.so")
+    };
+    let fake_lib = b"neutral-synthetic-library-bytes-for-cache-test".repeat(16);
+    let tgz = single_member_tgz(member.0, &fake_lib);
+    let archive_sha = sha256_hex_test(&tgz);
+    let lib_sha = sha256_hex_test(&fake_lib);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let url = format!("http://127.0.0.1:{}/pdfium.tgz", addr.port());
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_t = Arc::clone(&hits);
+    let tgz_t = tgz.clone();
+    let handle = std::thread::spawn(move || {
+        if let Some(stream) = listener.incoming().next().and_then(|s| s.ok()) {
+            let mut stream = stream;
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+            let mut req = [0u8; 4096];
+            let _ = stream.read(&mut req);
+            hits_t.fetch_add(1, Ordering::SeqCst);
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\nContent-Type: application/gzip\r\n\r\n",
+                tgz_t.len()
+            );
+            let _ = stream.write_all(header.as_bytes());
+            let _ = stream.write_all(&tgz_t);
+            let _ = stream.flush();
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+    });
+
+    let tmp = TempDir::new("custom_loopback");
+    let input = tmp.write("sample.pdf", &simple_pdf());
+    let out = tmp.join("out");
+    let cache = tmp.join("cache");
+    let r = std::process::Command::new(bin())
+        .arg(&input)
+        .arg(&out)
+        .env("PDF2EPUB_CACHE_DIR", &cache)
+        .env("PDF2EPUB_PDFIUM_URL", &url)
+        .env("PDF2EPUB_PDFIUM_SHA256", &archive_sha)
+        .env("PDF2EPUB_PDFIUM_LIB_SHA256", &lib_sha)
+        .env_remove("PDFIUM_PATH")
+        .env_remove("PDF2EPUB_NO_DOWNLOAD")
+        .output()
+        .expect("run binary");
+    handle.join().unwrap();
+    assert_eq!(hits.load(Ordering::SeqCst), 1, "expected one loopback download");
+    assert!(!r.status.success(), "synthetic placeholder library cannot be loaded");
+    let stderr = String::from_utf8_lossy(&r.stderr);
+    assert!(stderr.contains("Failed to bind libpdfium"), "stderr={}", stderr);
+    let cached = cache
+        .join("pdfium")
+        .join(format!("custom-{}", &archive_sha[..16]))
+        .join(member.1);
+    assert_eq!(
+        std::fs::read(&cached).expect("cached library installed from verified synthetic archive"),
+        fake_lib
+    );
+    assert!(!String::from_utf8_lossy(&r.stdout).contains("Converted"));
+
+    // The one-shot server has stopped. With --no-download the verified cache
+    // must still be used without any network request (binding fails at the
+    // same fake-library step, not with a disabled-download error).
+    let out2 = tmp.join("out2");
+    let r2 = std::process::Command::new(bin())
+        .arg(&input)
+        .arg(&out2)
+        .arg("--no-download")
+        .env("PDF2EPUB_CACHE_DIR", &cache)
+        .env("PDF2EPUB_PDFIUM_URL", &url)
+        .env("PDF2EPUB_PDFIUM_SHA256", &archive_sha)
+        .env("PDF2EPUB_PDFIUM_LIB_SHA256", &lib_sha)
+        .env_remove("PDFIUM_PATH")
+        .output()
+        .expect("run binary");
+    assert!(!r2.status.success());
+    let stderr2 = String::from_utf8_lossy(&r2.stderr);
+    assert!(stderr2.contains("Failed to bind libpdfium"), "stderr={}", stderr2);
+    assert!(!stderr2.contains("disabled"), "cache hit must precede download opt-out error: {}", stderr2);
 }

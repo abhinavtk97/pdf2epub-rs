@@ -61,15 +61,17 @@ one top-level folder with the executable, the matching PDFium library beside it,
 
 ```bash
 sha256sum -c SHA256SUMS   # after downloading SHA256SUMS next to the archive
-tar -xzf pdf2epub-rs-v0.1.0-alpha.1-x86_64-unknown-linux-gnu.tar.gz
-cd pdf2epub-rs-v0.1.0-alpha.1-x86_64-unknown-linux-gnu
+tar -xzf pdf2epub-rs-v0.1.0-alpha.2-x86_64-unknown-linux-gnu.tar.gz
+cd pdf2epub-rs-v0.1.0-alpha.2-x86_64-unknown-linux-gnu
 ./pdf2epub-rs input.pdf output
 ```
 
 On Windows unzip the archive and run `pdf2epub-rs.exe` from the extracted folder. No
 `--pdfium-lib` flag or `scripts/fetch-pdfium.sh` run is needed: the binary finds the PDFium
-library in its own directory. Releases are marked **pre-release** while the project is in
-`0.x` / alpha; download links and `SHA256SUMS` are on the GitHub Releases page.
+library in its own directory. Release archives **never auto-download** PDFium; the bundled
+library beside the executable always takes precedence over the cache and the network.
+Releases are marked **pre-release** while the project is in `0.x` / alpha; download links
+and `SHA256SUMS` are on the GitHub Releases page.
 
 ## Build
 
@@ -103,16 +105,157 @@ custom setups, with integrity checks:
   matching the selected archive; otherwise the script fails closed with an error.
 
 At runtime the platform PDFium library (`libpdfium.so` on Linux, `libpdfium.dylib` on
-macOS, `pdfium.dll` on Windows) is searched via `--pdfium-lib PATH`, `PDFIUM_PATH`, the
-vendored paths (`vendor/pdfium/lib/<name>`, `vendor/pdfium/<name>`), the current directory
-(`<name>`), and beside the executable.
+macOS, `pdfium.dll` on Windows) is searched in the precedence order documented under
+[Automatic PDFium download & cache](#automatic-pdfium-download--cache): explicit
+`--pdfium-lib PATH`, `PDFIUM_PATH`, beside the executable, vendored paths
+(`vendor/pdfium/lib/<name>`, `vendor/pdfium/<name>`, legacy `rust/vendor/pdfium/lib/<name>`,
+and the current directory `<name>`), the verified per-user cache, and finally the pinned
+automatic download (unless disabled).
 
 No Python packages are needed for the converter itself. Dependencies: `pdfium-render`,
-`zip`, `image`, `regex`, `serde_json` (dev-only: `roxmltree`).
+`zip`, `image`, `regex`, `serde_json`, `ureq` (rustls, no OpenSSL), `sha2`, `flate2`, `tar`,
+and `libc` (Unix) (dev-only: `roxmltree`).
+
+## Automatic PDFium download & cache
+
+Source builds (`cargo install --git ...` / `cargo build --release`) and manual clones may
+not have a local PDFium library. When no local library is found and downloads are not
+disabled, `pdf2epub-rs` downloads the exact pinned PDFium release for the detected
+OS/architecture into a per-user cache, verifies it, and loads it from there. Release
+archives already bundle the library beside the executable and never use the network.
+
+### Library precedence
+
+1. **`--pdfium-lib PATH`** — explicit library. If the path is missing/not a file, the run
+   fails with a clear error; it **never** falls back or auto-downloads. If the file exists
+   but is not a compatible PDFium library, binding fails cleanly with no download.
+2. **`PDFIUM_PATH`** environment variable — same explicit semantics: a missing/invalid path
+   is an error and never triggers a download or fallback.
+3. **Library beside the executable** — `libpdfium.so` / `libpdfium.dylib` / `pdfium.dll`
+   in the executable's directory (this is how release archives work). Always wins over the
+   cache and never touches the network.
+4. **Vendored source-tree paths** — `vendor/pdfium/lib/<name>`, `vendor/pdfium/<name>`,
+   legacy `rust/vendor/pdfium/lib/<name>` (relative to the working directory and package
+   manifest), executable-relative legacy vendor paths, and `<name>` in the current
+   directory.
+5. **Verified per-user cache** — existing cached library re-verified on every run; a valid
+   hit makes zero network requests. Corruption/hash mismatch is treated as missing (never
+   loaded).
+6. **Pinned automatic download** — Linux x86_64, macOS aarch64, macOS x86_64, and Windows
+   x86_64, unless disabled by `--no-download` or `PDF2EPUB_NO_DOWNLOAD`.
+7. **Actionable error** — tells you to supply `--pdfium-lib PATH` / `PDFIUM_PATH` and how
+   to enable/disable automatic download, including the cache path checked.
+
+### Bring your own PDFium (any compatible version)
+
+User-supplied PDFium always wins, and automatic download only runs when nothing local
+exists. To use your own PDFium build (any compatible PDFium version, not just the pinned
+one):
+
+- Pass `--pdfium-lib PATH` or set `PDFIUM_PATH=/path/to/library`, or
+- Replace/place the library (`libpdfium.so`, `libpdfium.dylib`, or `pdfium.dll`) beside the
+  executable, or
+- Place it at one of the vendored paths above (`vendor/pdfium/lib/<name>`).
+
+Local user-supplied/vendored/bundled libraries are not hash-checked against the pinned
+cache checksums, and the auto-downloader never overrides or replaces them. The cache is
+only consulted when none of those local locations exist.
+
+### Cache locations
+
+`PDF2EPUB_CACHE_DIR` overrides the cache root (handy for tests and power users). Otherwise:
+
+| Platform | Cache root |
+|---|---|
+| Linux | `$XDG_CACHE_HOME/pdf2epub-rs` if `XDG_CACHE_HOME` is absolute, else `~/.cache/pdf2epub-rs` |
+| macOS | `~/Library/Caches/pdf2epub-rs` |
+| Windows | `%LOCALAPPDATA%\pdf2epub-rs` |
+
+Layout: `<cache root>/pdfium/chromium-8230/<lib name>` (for example
+`~/.cache/pdf2epub-rs/pdfium/chromium-8230/libpdfium.so`). Custom mirror/test pins use
+`<cache root>/pdfium/custom-<first 16 hex of archive SHA-256>/<lib name>` and are verified
+against the supplied hashes on every run.
+
+### Pinned PDFium (tag `chromium/8230`)
+
+| Target | Asset | Archive SHA-256 | Archive bytes | Extracted member | Library SHA-256 | Library bytes |
+|---|---|---|---|---|---|---|
+| Linux x86_64 | `pdfium-linux-x64.tgz` | `c6574db9540041abed514ec5ab51a764a281b9c36bee764b81397ac39ead63a8` | 4,045,160 | `lib/libpdfium.so` | `340067b494c56e33cd99e952cb0f35e34b66e2bc5a92681b877ea3a54162c931` | 8,284,520 |
+| macOS arm64 | `pdfium-mac-arm64.tgz` | `ff40366e606f1e8fc60a1bc263794f386ec6ce0c891f714d87f2e7c38e324110` | 3,755,723 | `lib/libpdfium.dylib` | `ac0ad7e1b5719394147d718318a7d0023adb9b316e51dddffb8c77db09f0be2e` | 7,623,872 |
+| macOS x86_64 | `pdfium-mac-x64.tgz` | `2904d29403216a75542c0aa4e3a93854962f46d1ec5cbbc1dac4dd5a4c817a0d` | 3,989,842 | `lib/libpdfium.dylib` | `9925aec6bab773c71322c02bc9ae68969d536a4c8ceaa75129bad61dc9ccabe2` | 8,080,744 |
+| Windows x86_64 | `pdfium-win-x64.tgz` | `87e9e231c61305fb571cd18e2fa19f9d95a2f3604bd2214a82153da9bfaebdfa` | 4,169,186 | `bin/pdfium.dll` | `1e87882fd4e480fc1ced12d6fb5c1b39f0d920f00a228832422cc8bbc128cb8f` | 7,876,608 |
+
+Fixed HTTPS URLs:
+`https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8230/<asset>`.
+
+### Verification, extraction, and cache safety
+
+- The download is in-process (no `curl`/`tar` shelling out) with connect/read/write
+  timeouts, at most 4 redirects, fixed HTTPS URLs, and a 12 MiB compressed archive cap
+  (declared `Content-Length` and streamed bytes are both bounded).
+- The archive SHA-256 is verified **before** any decompression or parsing. On mismatch the
+  run fails closed and nothing is written to the cache.
+- Archives are parsed in memory with a 64 MiB decompressed-stream cap. Only the exact
+  expected regular-file member is read (max 32 MiB); absolute paths, `..`, backslashes,
+  symlinks, hardlinks, devices, FIFOs, duplicate expected members, oversized entries, and
+  unexpected members (for custom-pinned archives) are rejected. No other member is ever
+  extracted or written to disk. The hash-verified pinned release archives contain safe
+  docs/headers beside the library; those entries are validated and skipped, never
+  extracted.
+- The extracted library SHA-256 (and pinned size) is verified **before** the cache is
+  touched.
+- Cache directories are created owner-only (`0700` on Unix) without changing permissions
+  of pre-existing user directories. Cache reads check `symlink_metadata` and use
+  `O_NOFOLLOW` on Unix; symlinked/non-regular cache files are treated as invalid, never
+  loaded. Installs write a uniquely named `create_new` temp file (`0600`/`0700`) in the
+  same directory, `fsync`/close, set owner-only permissions, then atomically rename into
+  place; temp files are cleaned on failure.
+- Every cache hit re-verifies size and SHA-256. A tampered cache file is rejected and,
+  when downloads are enabled, replaced atomically; with downloads disabled the run errors
+  clearly and never loads it.
+
+### Disabling automatic download
+
+- CLI flag `--no-download` (also shown in `--help`), or
+- environment variable `PDF2EPUB_NO_DOWNLOAD=1` (truthy values: `1`, `true`, `yes`,
+  case-insensitive).
+
+With opt-out, no network request is attempted; a valid verified cache or local library is
+still used, otherwise the run fails with the actionable missing-library error. The
+`--pdfium-lib` and `PDFIUM_PATH` explicit paths never download regardless of these
+settings.
+
+### Custom mirror / testing override (advanced)
+
+For mirrors or loopback tests, all three environment variables must be supplied together:
+
+```bash
+PDF2EPUB_PDFIUM_URL=https://mirror.example/pdfium-linux-x64.tgz PDF2EPUB_PDFIUM_SHA256=<64-hex archive SHA-256> PDF2EPUB_PDFIUM_LIB_SHA256=<64-hex extracted-library SHA-256> pdf2epub-rs input.pdf output
+```
+
+- Missing any of the three (or setting the URL without both hashes) is an error.
+- The URL must be `https://` or loopback `http://127.0.0.1` / `http://localhost`
+  (loopback HTTP exists only for local tests); other plain HTTP/URL schemes are rejected,
+  including redirects to them.
+- Custom-pinned archives must contain exactly the expected single regular-file member and
+  are verified against both supplied hashes; the cache uses the separate
+  `custom-<archive-sha-prefix>` directory. The override applies only to that process and
+  the pins are never persisted as trusted defaults.
+- **Security note:** the supplied hashes become the trust anchor for that run, equivalent
+  to explicitly choosing a local library file. Only use hashes you obtained independently
+  from a trusted source.
+
+### Network behavior summary
+
+- Bundled release archive (library beside executable), explicit `--pdfium-lib` /
+  `PDFIUM_PATH`, vendored library, or valid cache hit: **zero network requests**.
+- Network is only attempted when no local/vendored library exists, the cache is missing or
+  invalid, and automatic download is not disabled.
+- Release archives **never auto-download**.
 
 ## Releases & versioning
 
-Current version: `0.1.0-alpha.1` (from `Cargo.toml`).
+Current version: `0.1.0-alpha.2` (from `Cargo.toml`).
 
 While the project is pre-1.0, version bumps are limited to **patch and pre-release
 identifiers only** (no minor/major bumps until the format and CLI are comfortable):
@@ -154,6 +297,7 @@ Options:
 --max-pages N           Limit pages processed
 --start-page N          1-based page to start from
 --pdfium-lib PATH       Path to platform PDFium library (`libpdfium.so`/`libpdfium.dylib`/`pdfium.dll`)
+--no-download           Disable automatic PDFium download fallback (also PDF2EPUB_NO_DOWNLOAD=1)
 --ai-fallback MODE      never | auto | always   (default: auto; core path is zero-AI)
 --ai-command CMD        External command for thin/textless pages (see below)
 --ai-backend BACKEND    Optional built-in command template: marker | tesseract
@@ -243,11 +387,14 @@ network). It covers multi-column reading order, headers/footers, hyphenation, dr
 blockquotes/scene breaks, lists/code, headings and outline hierarchy, EPUB structure /
 nav / NCX, metadata and CLI errors, images / vector figures / captions, tables, formulas,
 textless/AI fallback, encrypted/corrupt/truncated PDFs, and a 200-page scale check.
-`libpdfium` is located like the CLI does (`PDFIUM_PATH`, platform library name under
-`vendor/pdfium/...`, the current directory, or beside the executable); tests that need it
-skip with a message when it is missing. CI (`.github/workflows/ci.yml`) runs
-`cargo test --locked` and `cargo build --release --locked` on `ubuntu-latest` after
-`scripts/fetch-pdfium.sh`.
+`libpdfium` is located like the CLI does (`PDFIUM_PATH`, platform library name beside the
+executable, under `vendor/pdfium/...` or the current directory, verified cache, then
+pinned auto-download); tests that need it skip with a message when it is missing. The
+auto-download/cache module additionally runs deterministic unit and loopback-HTTP tests
+with synthetic archives (checksum failures, malicious tar entries, oversized/truncated
+responses, cache tampering/symlinks, opt-out and precedence) without any real network.
+CI (`.github/workflows/ci.yml`) runs `cargo test --locked` and
+`cargo build --release --locked` on `ubuntu-latest` after `scripts/fetch-pdfium.sh`.
 
 ## Limitations / caveats
 
@@ -265,13 +412,16 @@ skip with a message when it is missing. CI (`.github/workflows/ci.yml`) runs
 
 ## Third-party components
 
-- [PDFium] — BSD-3-Clause (loaded dynamically; fetched by `scripts/fetch-pdfium.sh` and
-  bundled in GitHub Release archives). Full upstream license text: `LICENSE-PDFIUM`.
+- [PDFium] — BSD-3-Clause (loaded dynamically; fetched by `scripts/fetch-pdfium.sh`,
+  by the runtime auto-downloader, and bundled in GitHub Release archives). Full upstream
+  license text: `LICENSE-PDFIUM`.
 - Prebuilt PDFium binaries from `bblanchon/pdfium-binaries` (tag `chromium/8230`) — MIT
   packaging license: `LICENSE-PDFIUM-BINARIES`.
 - `pdfium-render` (MIT OR Apache-2.0), `zip` (MIT), `image` (MIT OR Apache-2.0),
-  `regex` (MIT OR Apache-2.0), `serde_json` (MIT OR Apache-2.0), dev `roxmltree` (MIT);
-  the full transitive set is pinned in `Cargo.lock`.
+  `regex` (MIT OR Apache-2.0), `serde_json` (MIT OR Apache-2.0), `ureq` (MIT OR
+  Apache-2.0, rustls backend), `sha2` (MIT OR Apache-2.0), `flate2` (MIT OR Apache-2.0),
+  `tar` (MIT OR Apache-2.0), `libc` (MIT OR Apache-2.0), dev `roxmltree` (MIT); the full
+  transitive set is pinned in `Cargo.lock`.
 
 See `THIRD_PARTY_NOTICES.md` for the bundled-component notice and `LICENSE-PDFIUM` /
 `LICENSE-PDFIUM-BINARIES` for the full PDFium and pdfium-binaries license texts. These

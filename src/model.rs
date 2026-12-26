@@ -229,6 +229,7 @@ pub struct Options {
     pub max_pages: Option<usize>,
     pub start_page: Option<usize>,
     pub pdfium_lib: Option<String>,
+    pub no_download: bool,
     pub ai_fallback: String, // never | auto | always
     pub ai_command: Option<String>,
     pub ai_backend: Option<String>,
