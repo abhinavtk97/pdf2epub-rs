@@ -1,0 +1,161 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate tag and run tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Fetch PDFium
+        run: bash scripts/fetch-pdfium.sh
+
+      - name: Verify tag matches Cargo.toml version
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="$(cargo metadata --locked --no-deps --format-version 1 | python3 -c '
+          import json
+          import sys
+
+          data = json.load(sys.stdin)
+          print(next(p["version"] for p in data["packages"] if p["name"] == "pdf2epub-rs"))
+          ')"
+          TAG="${GITHUB_REF_NAME}"
+          if [ "$TAG" != "v$VERSION" ]; then
+            echo "::error::Tag '$TAG' does not match Cargo.toml version 'v$VERSION'"
+            exit 1
+          fi
+          echo "Tag $TAG matches Cargo.toml version $VERSION"
+
+      - name: Run tests
+        run: cargo test --locked
+
+  build:
+    name: Build ${{ matrix.target }}
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            asset: pdfium-linux-x64.tgz
+          - target: aarch64-apple-darwin
+            os: macos-latest
+            asset: pdfium-mac-arm64.tgz
+          - target: x86_64-apple-darwin
+            os: macos-latest
+            asset: pdfium-mac-x64.tgz
+          - target: x86_64-pc-windows-msvc
+            os: windows-latest
+            asset: pdfium-win-x64.tgz
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Add Rust target
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Fetch PDFium
+        shell: bash
+        env:
+          PDFIUM_ASSET: ${{ matrix.asset }}
+        run: bash scripts/fetch-pdfium.sh
+
+      - name: Build release binary
+        shell: bash
+        run: cargo build --release --locked --target ${{ matrix.target }}
+
+      - name: Package release archive
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          TARGET: ${{ matrix.target }}
+          SKIP_BUILD: "1"
+        run: bash scripts/package-release.sh
+
+      - name: Upload release archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: pdf2epub-rs-${{ matrix.target }}
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish pre-release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download release archives
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Assemble dist and SHA256SUMS
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          shopt -s nullglob
+          archives=(artifacts/*.tar.gz artifacts/*.zip)
+          if [ "${#archives[@]}" -ne 4 ]; then
+            echo "::error::Expected 4 release archives, found ${#archives[@]}"
+            ls -l artifacts || true
+            exit 1
+          fi
+          cp "${archives[@]}" dist/
+          (
+            cd dist
+            sha256sum *.tar.gz *.zip | LC_ALL=C sort -k2 > SHA256SUMS
+          )
+          cat dist/SHA256SUMS
+
+      - name: Create GitHub pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::GitHub Release $TAG already exists; refusing to overwrite"
+            exit 1
+          fi
+          gh release create "$TAG" dist/* --title "pdf2epub-rs $TAG" --generate-notes --prerelease

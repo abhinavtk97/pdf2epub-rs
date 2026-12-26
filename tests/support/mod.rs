@@ -12,7 +12,7 @@ macro_rules! pdfium_or_skip {
             Some(path) => path,
             None => {
                 eprintln!(
-                    "SKIP {}: libpdfium.so not found; set PDFIUM_PATH or run scripts/fetch-pdfium.sh",
+                    "SKIP {}: PDFium library not found; set PDFIUM_PATH or run scripts/fetch-pdfium.sh",
                     module_path!()
                 );
                 return;

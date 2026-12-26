@@ -42,22 +42,98 @@ example Tesseract, marker-pdf, or your own script) through the `--ai-fallback` h
   rendered images, CSS; cover image with `cover-image` property.
 - **Deterministic**: same input → same logical output; no network calls in the core path.
 
-## Build
+## Prebuilt binaries (GitHub Releases)
 
-Requirements: Rust toolchain (tested with 1.98) and a prebuilt PDFium shared library
-(~4 MB for Linux x64).
+Every GitHub Release attaches self-contained archives for the supported targets; PDFium
+is bundled inside each archive, so there is nothing else to download:
+
+| Target triple | Runner platform | Archive |
+|---|---|---|
+| `x86_64-unknown-linux-gnu` | Linux x86_64 | `.tar.gz` |
+| `aarch64-apple-darwin` | macOS Apple Silicon | `.tar.gz` |
+| `x86_64-apple-darwin` | macOS Intel | `.tar.gz` |
+| `x86_64-pc-windows-msvc` | Windows x86_64 | `.zip` |
+
+Archives are named `pdf2epub-rs-v<version>-<target>.tar.gz` (`.zip` on Windows) and contain
+one top-level folder with the executable, the matching PDFium library beside it, `README.md`,
+`LICENSE`, `LICENSE-PDFIUM`, `LICENSE-PDFIUM-BINARIES`, `THIRD_PARTY_NOTICES.md`, and the
+`examples/ai-command/` samples. The release also attaches `SHA256SUMS` covering every archive.
 
 ```bash
-scripts/fetch-pdfium.sh          # downloads libpdfium.so -> vendor/pdfium/lib/libpdfium.so
+sha256sum -c SHA256SUMS   # after downloading SHA256SUMS next to the archive
+tar -xzf pdf2epub-rs-v0.1.0-alpha.1-x86_64-unknown-linux-gnu.tar.gz
+cd pdf2epub-rs-v0.1.0-alpha.1-x86_64-unknown-linux-gnu
+./pdf2epub-rs input.pdf output
+```
+
+On Windows unzip the archive and run `pdf2epub-rs.exe` from the extracted folder. No
+`--pdfium-lib` flag or `scripts/fetch-pdfium.sh` run is needed: the binary finds the PDFium
+library in its own directory. Releases are marked **pre-release** while the project is in
+`0.x` / alpha; download links and `SHA256SUMS` are on the GitHub Releases page.
+
+## Build
+
+Requirements: Rust toolchain (tested with 1.98; `rust-version = "1.98"`) and a prebuilt
+PDFium shared library (~8 MB uncompressed for Linux x64).
+
+```bash
+bash scripts/fetch-pdfium.sh     # auto-detects OS/arch -> vendor/pdfium/lib/<platform lib>
 cargo build --release            # binary: target/release/pdf2epub-rs
 ```
 
-At runtime `libpdfium.so` is searched via `--pdfium-lib PATH`, `PDFIUM_PATH`, the
-vendored paths (`vendor/pdfium/lib/libpdfium.so`, `vendor/pdfium/libpdfium.so`), the
-current directory (`libpdfium.so`), and beside the executable.
+`scripts/fetch-pdfium.sh` auto-detects the host OS/architecture and downloads the matching
+`bblanchon/pdfium-binaries` asset (default tag `chromium/8230`), installing:
+
+| Host | Asset | Installed library |
+|---|---|---|
+| Linux x86_64 | `pdfium-linux-x64.tgz` | `vendor/pdfium/lib/libpdfium.so` |
+| macOS arm64 | `pdfium-mac-arm64.tgz` | `vendor/pdfium/lib/libpdfium.dylib` |
+| macOS x86_64 | `pdfium-mac-x64.tgz` | `vendor/pdfium/lib/libpdfium.dylib` |
+| Windows x86_64 (Git Bash/MSYS) | `pdfium-win-x64.tgz` | `vendor/pdfium/lib/pdfium.dll` |
+
+Set `PDFIUM_DEST` to change the install directory; the script works from any current
+directory. `PDFIUM_TAG` (default `chromium/8230`) and `PDFIUM_ASSET` (asset filename,
+`https://` URL, or local `.tgz` path / `file://` URL for offline use) are available for
+custom setups, with integrity checks:
+
+- The four default `chromium/8230` archives are pinned to hard-coded SHA-256 checksums
+  verified before extraction; only the expected single library member is extracted from a
+  path/link-validated archive and installed atomically.
+- `PDFIUM_TAG` overrides and non-pinned assets require `PDFIUM_SHA256` (64 hex characters)
+  matching the selected archive; otherwise the script fails closed with an error.
+
+At runtime the platform PDFium library (`libpdfium.so` on Linux, `libpdfium.dylib` on
+macOS, `pdfium.dll` on Windows) is searched via `--pdfium-lib PATH`, `PDFIUM_PATH`, the
+vendored paths (`vendor/pdfium/lib/<name>`, `vendor/pdfium/<name>`), the current directory
+(`<name>`), and beside the executable.
 
 No Python packages are needed for the converter itself. Dependencies: `pdfium-render`,
 `zip`, `image`, `regex`, `serde_json` (dev-only: `roxmltree`).
+
+## Releases & versioning
+
+Current version: `0.1.0-alpha.1` (from `Cargo.toml`).
+
+While the project is pre-1.0, version bumps are limited to **patch and pre-release
+identifiers only** (no minor/major bumps until the format and CLI are comfortable):
+`0.1.0-alpha.1` → `0.1.0-alpha.2` → `0.1.1` → `0.1.1-alpha.1`.
+
+**crates.io publishing is not done yet** — GitHub Releases are the distribution channel.
+
+Release workflow:
+
+1. Bump `version` in `Cargo.toml` and update `Cargo.lock` (for example with
+   `cargo check` or `cargo build`).
+2. Open a PR to `main`; CI runs `cargo test --locked` and `cargo build --release --locked`
+   on Linux with PDFium fetched.
+3. After merge, create and push a tag that matches `Cargo.toml` exactly:
+   `git tag v<version> && git push origin v<version>` (for example `v0.1.0-alpha.2`).
+4. The release workflow validates the tag against `Cargo.toml` (it fails on any
+   mismatch), runs the tests, builds the four archives above, generates `SHA256SUMS`, and
+   creates the GitHub Release marked **pre-release** (all 0.x releases and hyphenated
+   versions are pre-releases for now).
+
+Workflows: `.github/workflows/ci.yml` and `.github/workflows/release.yml`.
 
 ## Usage
 
@@ -77,7 +153,7 @@ Options:
                         (default: skipped to avoid duplicate TOC pages)
 --max-pages N           Limit pages processed
 --start-page N          1-based page to start from
---pdfium-lib PATH       Path to libpdfium.so
+--pdfium-lib PATH       Path to platform PDFium library (`libpdfium.so`/`libpdfium.dylib`/`pdfium.dll`)
 --ai-fallback MODE      never | auto | always   (default: auto; core path is zero-AI)
 --ai-command CMD        External command for thin/textless pages (see below)
 --ai-backend BACKEND    Optional built-in command template: marker | tesseract
@@ -167,8 +243,11 @@ network). It covers multi-column reading order, headers/footers, hyphenation, dr
 blockquotes/scene breaks, lists/code, headings and outline hierarchy, EPUB structure /
 nav / NCX, metadata and CLI errors, images / vector figures / captions, tables, formulas,
 textless/AI fallback, encrypted/corrupt/truncated PDFs, and a 200-page scale check.
-`libpdfium` is located like the CLI does (`PDFIUM_PATH` or `vendor/pdfium/...`); tests that
-need it skip with a message when it is missing.
+`libpdfium` is located like the CLI does (`PDFIUM_PATH`, platform library name under
+`vendor/pdfium/...`, the current directory, or beside the executable); tests that need it
+skip with a message when it is missing. CI (`.github/workflows/ci.yml`) runs
+`cargo test --locked` and `cargo build --release --locked` on `ubuntu-latest` after
+`scripts/fetch-pdfium.sh`.
 
 ## Limitations / caveats
 
@@ -186,12 +265,21 @@ need it skip with a message when it is missing.
 
 ## Third-party components
 
-- [PDFium] — BSD-3-Clause (loaded dynamically; fetched by `scripts/fetch-pdfium.sh`).
+- [PDFium] — BSD-3-Clause (loaded dynamically; fetched by `scripts/fetch-pdfium.sh` and
+  bundled in GitHub Release archives). Full upstream license text: `LICENSE-PDFIUM`.
+- Prebuilt PDFium binaries from `bblanchon/pdfium-binaries` (tag `chromium/8230`) — MIT
+  packaging license: `LICENSE-PDFIUM-BINARIES`.
 - `pdfium-render` (MIT OR Apache-2.0), `zip` (MIT), `image` (MIT OR Apache-2.0),
-  `regex` (MIT OR Apache-2.0), `serde_json` (MIT OR Apache-2.0), dev `roxmltree` (MIT).
+  `regex` (MIT OR Apache-2.0), `serde_json` (MIT OR Apache-2.0), dev `roxmltree` (MIT);
+  the full transitive set is pinned in `Cargo.lock`.
+
+See `THIRD_PARTY_NOTICES.md` for the bundled-component notice and `LICENSE-PDFIUM` /
+`LICENSE-PDFIUM-BINARIES` for the full PDFium and pdfium-binaries license texts. These
+files are also included in every release archive.
 
 [PDFium]: https://pdfium.googlesource.com/pdfium/
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE). Release archives bundle PDFium and its notices; see
+`THIRD_PARTY_NOTICES.md`.

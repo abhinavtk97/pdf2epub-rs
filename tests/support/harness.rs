@@ -51,8 +51,8 @@ impl Drop for TempDir {
     }
 }
 
-/// Locate libpdfium the same way the CLI does, or return None for a clear
-/// skip message in environments where it has not been fetched.
+/// Locate the platform PDFium library the same way the CLI does, or return
+/// None for a clear skip message in environments where it has not been fetched.
 pub fn pdfium_lib() -> Option<PathBuf> {
     if let Ok(p) = std::env::var("PDFIUM_PATH") {
         let path = PathBuf::from(p);
@@ -61,12 +61,34 @@ pub fn pdfium_lib() -> Option<PathBuf> {
         }
     }
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let candidates = [
-        manifest.join("vendor/pdfium/lib/libpdfium.so"),
-        manifest.join("vendor/pdfium/libpdfium.so"),
-        manifest.join("../vendor/pdfium/lib/libpdfium.so"),
-    ];
-    candidates.into_iter().find(|p| p.is_file())
+    let names: &[&str] = if cfg!(target_os = "windows") {
+        &["pdfium.dll"]
+    } else if cfg!(target_os = "macos") {
+        &["libpdfium.dylib"]
+    } else {
+        &["libpdfium.so"]
+    };
+    for name in names {
+        let candidates = [
+            manifest.join("vendor/pdfium/lib").join(name),
+            manifest.join("vendor/pdfium").join(name),
+            manifest.join("../vendor/pdfium/lib").join(name),
+        ];
+        if let Some(found) = candidates.into_iter().find(|p| p.is_file()) {
+            return Some(found);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            for name in names {
+                let beside = dir.join(name);
+                if beside.is_file() {
+                    return Some(beside);
+                }
+            }
+        }
+    }
+    None
 }
 
 pub fn bin() -> &'static str {

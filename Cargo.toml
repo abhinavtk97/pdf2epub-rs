@@ -1,7 +1,15 @@
 [package]
 name = "pdf2epub-rs"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 edition = "2021"
+description = "Fast, layout-aware PDF to EPUB 3 / Markdown converter (text-layer first, optional OCR/AI fallback)"
+license = "MIT"
+repository = "https://github.com/abhinavtk97/pdf2epub-rs"
+readme = "README.md"
+keywords = ["pdf", "epub", "markdown", "ebook", "converter"]
+categories = ["command-line-utilities", "text-processing"]
+rust-version = "1.98"
+authors = ["Abhinav"]
 
 [[bin]]
 name = "pdf2epub-rs"
