@@ -1,0 +1,6 @@
+/target
+/vendor/pdfium
+/output
+/input
+*.epub
+*.tmp

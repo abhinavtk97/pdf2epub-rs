@@ -1,0 +1,18 @@
+[package]
+name = "pdf2epub-rs"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "pdf2epub-rs"
+path = "src/main.rs"
+
+[dependencies]
+pdfium-render = "0.9.8"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+regex = "1"
+serde_json = "1"
+
+[dev-dependencies]
+roxmltree = "0.20"
