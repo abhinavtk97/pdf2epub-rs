@@ -91,8 +91,16 @@ cargo build --release            # binary: target/release/pdf2epub-rs
 | macOS x86_64 | `pdfium-mac-x64.tgz` | `vendor/pdfium/lib/libpdfium.dylib` |
 | Windows x86_64 (Git Bash/MSYS) | `pdfium-win-x64.tgz` | `vendor/pdfium/lib/pdfium.dll` |
 
-Set `PDFIUM_TAG`, `PDFIUM_ASSET` (asset filename or full URL), or `PDFIUM_DEST` to override
-the defaults; the script works from any current directory.
+Set `PDFIUM_DEST` to change the install directory; the script works from any current
+directory. `PDFIUM_TAG` (default `chromium/8230`) and `PDFIUM_ASSET` (asset filename,
+`https://` URL, or local `.tgz` path / `file://` URL for offline use) are available for
+custom setups, with integrity checks:
+
+- The four default `chromium/8230` archives are pinned to hard-coded SHA-256 checksums
+  verified before extraction; only the expected single library member is extracted from a
+  path/link-validated archive and installed atomically.
+- `PDFIUM_TAG` overrides and non-pinned assets require `PDFIUM_SHA256` (64 hex characters)
+  matching the selected archive; otherwise the script fails closed with an error.
 
 At runtime the platform PDFium library (`libpdfium.so` on Linux, `libpdfium.dylib` on
 macOS, `pdfium.dll` on Windows) is searched via `--pdfium-lib PATH`, `PDFIUM_PATH`, the
