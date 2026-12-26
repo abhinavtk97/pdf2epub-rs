@@ -30,4 +30,4 @@ tar = { version = "0.4", default-features = false }
 libc = "0.2"
 
 [dev-dependencies]
-roxmltree = "0.20"
+roxmltree = "0.21"
