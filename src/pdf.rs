@@ -27,6 +27,70 @@ pub struct PathInfo {
     pub bbox: Bbox,
 }
 
+/// PDFium shared-library file names for an operating-system identifier
+/// (`linux`, `macos`/`darwin`, `windows`).
+pub fn pdfium_lib_names_for_os(os: &str) -> &'static [&'static str] {
+    match os {
+        "windows" => &["pdfium.dll"],
+        "macos" | "darwin" => &["libpdfium.dylib"],
+        _ => &["libpdfium.so"],
+    }
+}
+
+/// PDFium shared-library file names for the platform this binary targets.
+pub fn platform_pdfium_lib_names() -> &'static [&'static str] {
+    if cfg!(target_os = "windows") {
+        pdfium_lib_names_for_os("windows")
+    } else if cfg!(target_os = "macos") {
+        pdfium_lib_names_for_os("macos")
+    } else {
+        pdfium_lib_names_for_os("linux")
+    }
+}
+
+/// Ordered search path for PDFium shared libraries, relative to the current
+/// directory unless an absolute base (executable directory or manifest
+/// directory) is supplied.
+fn pdfium_lib_candidates(
+    names: &[&str],
+    env_path: Option<&Path>,
+    exe_dir: Option<&Path>,
+    manifest_dir: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Some(path) = env_path {
+        if !path.as_os_str().is_empty() {
+            candidates.push(path.to_path_buf());
+        }
+    }
+    for name in names {
+        candidates.push(PathBuf::from("vendor/pdfium/lib").join(name));
+        candidates.push(PathBuf::from("vendor/pdfium").join(name));
+        candidates.push(PathBuf::from(name));
+    }
+    if let Some(dir) = exe_dir {
+        for name in names {
+            candidates.push(dir.join(name));
+        }
+        for name in names {
+            candidates.push(dir.join("vendor/pdfium/lib").join(name));
+            candidates.push(dir.join("../vendor/pdfium/lib").join(name));
+            candidates.push(dir.join("../../vendor/pdfium/lib").join(name));
+        }
+    }
+    if let Some(dir) = manifest_dir {
+        for name in names {
+            candidates.push(dir.join("vendor/pdfium/lib").join(name));
+            candidates.push(dir.join("vendor/pdfium").join(name));
+        }
+    }
+    candidates
+}
+
+fn first_existing_file(candidates: &[PathBuf]) -> Option<PathBuf> {
+    candidates.iter().find(|p| p.is_file()).cloned()
+}
+
 pub fn locate_pdfium_lib(cli_arg: Option<&str>) -> Result<PathBuf, String> {
     // An explicit --pdfium-lib path must exist: silently falling back to a
     // different library would hide configuration mistakes.
@@ -40,36 +104,36 @@ pub fn locate_pdfium_lib(cli_arg: Option<&str>) -> Result<PathBuf, String> {
             path.display()
         ));
     }
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(p) = std::env::var("PDFIUM_PATH") {
-        if !p.trim().is_empty() {
-            candidates.push(PathBuf::from(p));
-        }
+    let names = platform_pdfium_lib_names();
+    let env_path = std::env::var("PDFIUM_PATH")
+        .ok()
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from);
+    let exe_dir = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let mut candidates = pdfium_lib_candidates(
+        names,
+        env_path.as_deref(),
+        exe_dir.as_deref(),
+        Some(Path::new(env!("CARGO_MANIFEST_DIR"))),
+    );
+    if let Some(found) = first_existing_file(&candidates) {
+        return Ok(found);
     }
-    candidates.push(PathBuf::from("vendor/pdfium/lib/libpdfium.so"));
-    candidates.push(PathBuf::from("vendor/pdfium/libpdfium.so"));
-    candidates.push(PathBuf::from("libpdfium.so"));
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            candidates.push(dir.join("libpdfium.so"));
-            candidates.push(dir.join("vendor/pdfium/lib/libpdfium.so"));
-            candidates.push(dir.join("../vendor/pdfium/lib/libpdfium.so"));
-            candidates.push(dir.join("../../vendor/pdfium/lib/libpdfium.so"));
-        }
-    }
-    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vendor/pdfium/lib/libpdfium.so"));
-    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("vendor/pdfium/libpdfium.so"));
-    for c in &candidates {
-        if c.is_file() {
-            return Ok(c.clone());
-        }
-    }
-    // Last resort: platform library name via system loader.
+    // Last resort: platform library name via the system loader.
     if let Ok(name) = std::panic::catch_unwind(|| Pdfium::pdfium_platform_library_name().to_string_lossy().to_string()) {
-        candidates.push(PathBuf::from(name));
+        let candidate = PathBuf::from(&name);
+        if !candidates.contains(&candidate) {
+            candidates.push(candidate);
+        }
+        if let Some(found) = first_existing_file(&candidates) {
+            return Ok(found);
+        }
     }
     Err(format!(
-        "Could not locate libpdfium.so. Set PDFIUM_PATH or --pdfium-lib, or run scripts/fetch-pdfium.sh. Tried: {}",
+        "Could not locate {}. Set PDFIUM_PATH or --pdfium-lib, or run scripts/fetch-pdfium.sh. Tried: {}",
+        names[0],
         candidates.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", ")
     ))
 }
@@ -655,6 +719,91 @@ mod tests {
             .expect_err("explicit missing path must error");
         assert!(err.contains("/definitely/missing/libpdfium.so"), "err={}", err);
         assert!(err.contains("--pdfium-lib"), "err={}", err);
+    }
+
+    fn scratch_dir(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "pdf2epub-rs-pdfium-{}-{}-{}",
+            label,
+            std::process::id(),
+            nanos
+        ));
+        std::fs::create_dir_all(&dir).expect("create scratch dir");
+        dir
+    }
+
+    #[test]
+    fn platform_library_names_match_os() {
+        assert_eq!(pdfium_lib_names_for_os("linux"), &["libpdfium.so"]);
+        assert_eq!(pdfium_lib_names_for_os("macos"), &["libpdfium.dylib"]);
+        assert_eq!(pdfium_lib_names_for_os("darwin"), &["libpdfium.dylib"]);
+        assert_eq!(pdfium_lib_names_for_os("windows"), &["pdfium.dll"]);
+        let host = platform_pdfium_lib_names();
+        assert_eq!(host.len(), 1);
+        if cfg!(target_os = "windows") {
+            assert_eq!(host[0], "pdfium.dll");
+        } else if cfg!(target_os = "macos") {
+            assert_eq!(host[0], "libpdfium.dylib");
+        } else {
+            assert_eq!(host[0], "libpdfium.so");
+        }
+    }
+
+    #[test]
+    fn platform_lib_candidates_resolve_in_existing_locations() {
+        let root = scratch_dir("candidates");
+        for os in ["linux", "macos", "windows"] {
+            let names = pdfium_lib_names_for_os(os);
+            let name = names[0];
+            let base = root.join(os);
+            let manifest = base.join("checkout");
+            let exe_dir = base.join("package");
+            let vendor_lib_dir = manifest.join("vendor/pdfium/lib");
+            std::fs::create_dir_all(&vendor_lib_dir).unwrap();
+            std::fs::create_dir_all(&exe_dir).unwrap();
+
+            let candidates = pdfium_lib_candidates(names, None, Some(&exe_dir), Some(&manifest));
+            assert_eq!(candidates[0], PathBuf::from("vendor/pdfium/lib").join(name));
+            assert_eq!(candidates[1], PathBuf::from("vendor/pdfium").join(name));
+            assert_eq!(candidates[2], PathBuf::from(name));
+            assert!(candidates.contains(&exe_dir.join(name)));
+            assert!(candidates.contains(&manifest.join("vendor/pdfium/lib").join(name)));
+            assert!(candidates.contains(&manifest.join("vendor/pdfium").join(name)));
+            let absolute: Vec<PathBuf> = candidates
+                .iter()
+                .filter(|p| p.is_absolute())
+                .cloned()
+                .collect();
+
+            // PDFIUM_PATH is checked first.
+            let env_lib = base.join("env").join(name);
+            std::fs::create_dir_all(env_lib.parent().unwrap()).unwrap();
+            std::fs::write(&env_lib, b"fake").unwrap();
+            let candidates = pdfium_lib_candidates(names, Some(&env_lib), Some(&exe_dir), Some(&manifest));
+            assert_eq!(candidates[0], env_lib);
+            assert_eq!(first_existing_file(&candidates).as_deref(), Some(env_lib.as_path()));
+            std::fs::remove_file(&env_lib).unwrap();
+
+            // The vendored library under the project root is found.
+            let vendored = vendor_lib_dir.join(name);
+            std::fs::write(&vendored, b"fake").unwrap();
+            assert_eq!(first_existing_file(&absolute).as_deref(), Some(vendored.as_path()));
+            std::fs::remove_file(&vendored).unwrap();
+
+            // A bundled library beside the executable is found next.
+            let beside_exe = exe_dir.join(name);
+            std::fs::write(&beside_exe, b"fake").unwrap();
+            assert_eq!(first_existing_file(&absolute).as_deref(), Some(beside_exe.as_path()));
+            std::fs::remove_file(&beside_exe).unwrap();
+
+            // Missing absolute candidates resolve to None.
+            assert!(first_existing_file(&absolute).is_none());
+        }
+        std::fs::remove_dir_all(&root).expect("remove scratch dir");
     }
 
     #[test]

@@ -27,7 +27,7 @@ Options:\n\
   --keep-contents           Keep outline Contents / Table of Contents sections\n\
   --max-pages N             Maximum number of pages to process\n\
   --start-page N            1-based page number to start from\n\
-  --pdfium-lib PATH         Path to libpdfium.so (default: PDFIUM_PATH or vendor path)\n\
+  --pdfium-lib PATH         Path to PDFium library (libpdfium.so/libpdfium.dylib/pdfium.dll; default: PDFIUM_PATH, vendor path, or beside executable)\n\
   --ai-fallback MODE        never | auto | always (default: auto)\n\
   --ai-command CMD          Shell command for thin/textless pages; placeholders {pdf} {out} {outdir} {dir} {image} {page}\n\
   --ai-backend BACKEND      Optional built-in command template: marker | tesseract\n\
