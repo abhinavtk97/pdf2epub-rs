@@ -6,6 +6,7 @@ mod epub;
 mod layout;
 mod model;
 mod pdf;
+mod pdfium_fetch;
 mod text;
 
 use model::*;
@@ -27,7 +28,8 @@ Options:\n\
   --keep-contents           Keep outline Contents / Table of Contents sections\n\
   --max-pages N             Maximum number of pages to process\n\
   --start-page N            1-based page number to start from\n\
-  --pdfium-lib PATH         Path to PDFium library (libpdfium.so/libpdfium.dylib/pdfium.dll; default: PDFIUM_PATH, vendor path, or beside executable)\n\
+  --pdfium-lib PATH         Path to PDFium library (libpdfium.so/libpdfium.dylib/pdfium.dll; default: PDFIUM_PATH, beside executable, vendor path, verified cache, or pinned auto-download)\n\
+  --no-download             Disable automatic PDFium download fallback (also PDF2EPUB_NO_DOWNLOAD=1)\n\
   --ai-fallback MODE        never | auto | always (default: auto)\n\
   --ai-command CMD          Shell command for thin/textless pages; placeholders {pdf} {out} {outdir} {dir} {image} {page}\n\
   --ai-backend BACKEND      Optional built-in command template: marker | tesseract\n\
@@ -54,6 +56,7 @@ fn parse_args() -> Result<Options, String> {
         max_pages: None,
         start_page: None,
         pdfium_lib: None,
+        no_download: false,
         ai_fallback: "auto".to_string(),
         ai_command: None,
         ai_backend: None,
@@ -88,6 +91,7 @@ fn parse_args() -> Result<Options, String> {
                 opts.start_page = Some(v.parse::<usize>().map_err(|_| format!("Invalid --start-page: {}", v))?);
             }
             "--pdfium-lib" => opts.pdfium_lib = Some(take_value("--pdfium-lib")?),
+            "--no-download" => opts.no_download = true,
             "--ai-fallback" => {
                 let v = take_value("--ai-fallback")?;
                 if !["never", "auto", "always"].contains(&v.as_str()) {
@@ -234,7 +238,8 @@ fn count_report(sections: &[Section]) -> serde_json::Value {
 
 fn run(opts: &Options) -> Result<serde_json::Value, String> {
     let start = Instant::now();
-    let lib_path = pdf::locate_pdfium_lib(opts.pdfium_lib.as_deref())?;
+    let no_download = crate::pdfium_fetch::no_download_requested(opts.no_download);
+    let lib_path = pdf::locate_pdfium_lib_with_options(opts.pdfium_lib.as_deref(), no_download)?;
     let bindings = Pdfium::bind_to_library(&lib_path)
         .map_err(|e| format!("Failed to bind libpdfium at {}: {:?}", lib_path.display(), e))?;
     let pdfium = Pdfium::new(bindings);

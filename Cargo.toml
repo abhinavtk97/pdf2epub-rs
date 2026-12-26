@@ -1,6 +1,6 @@
 [package]
 name = "pdf2epub-rs"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 edition = "2021"
 description = "Fast, layout-aware PDF to EPUB 3 / Markdown converter (text-layer first, optional OCR/AI fallback)"
 license = "MIT"
@@ -21,6 +21,13 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 regex = "1"
 serde_json = "1"
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
+sha2 = "0.10"
+flate2 = "1"
+tar = { version = "0.4", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [dev-dependencies]
 roxmltree = "0.20"
