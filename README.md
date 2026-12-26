@@ -127,6 +127,33 @@ can invoke an external command:
   warnings and fall back to deterministic handling (textless pages are rendered as page
   images).
 
+### AI command samples
+
+Runnable `--ai-command` examples live in [`examples/ai-command/`](examples/ai-command/),
+with the full contract, placeholder table, output precedence, Markdown subset, and
+`sh -c` quoting/security notes in
+[`examples/ai-command/README.md`](examples/ai-command/README.md):
+
+- **Offline Tesseract OCR** — needs `bash` and `tesseract` on `PATH`
+  (optional `TESSERACT_LANG`):
+
+  ```bash
+  pdf2epub-rs scan.pdf out \
+    --ai-command "\"$PWD/examples/ai-command/tesseract-ocr.sh\" {image} {out} {page}"
+  ```
+
+- **OpenAI-compatible vision model** — needs `python3` (stdlib only) and a vision API key:
+
+  ```bash
+  AI_API_KEY=sk-... AI_MODEL=gpt-4o-mini \
+  pdf2epub-rs scan.pdf out --ai-fallback always \
+    --ai-command "python3 \"$PWD/examples/ai-command/ai-vision.py\" --image {image} --out {out} --page {page}"
+  ```
+
+`--ai-backend marker` remains the built-in marker template on `{pdf}` (and
+`--ai-backend tesseract` the built-in simple Tesseract template); the samples above are
+optional external scripts, not bundled dependencies.
+
 ## Tests
 
 ```bash
