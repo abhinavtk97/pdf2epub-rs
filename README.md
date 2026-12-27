@@ -1,5 +1,7 @@
 # pdf2epub-rs
 
+![pdf2epub-rs — Fast, layout-aware PDF to EPUB 3 & Markdown, in Rust](docs/assets/hero.jpg)
+
 [![CI](https://github.com/abhinavtk97/pdf2epub-rs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/abhinavtk97/pdf2epub-rs/actions/workflows/ci.yml)
 [![Release](https://github.com/abhinavtk97/pdf2epub-rs/actions/workflows/release.yml/badge.svg)](https://github.com/abhinavtk97/pdf2epub-rs/actions/workflows/release.yml)
 [![crates.io](https://img.shields.io/crates/v/pdf2epub-rs.svg)](https://crates.io/crates/pdf2epub-rs)
