@@ -42,6 +42,16 @@ example Tesseract, marker-pdf, or your own script) through the `--ai-fallback` h
   rendered images, CSS; cover image with `cover-image` property.
 - **Deterministic**: same input → same logical output; no network calls in the core path.
 
+## Install
+
+```bash
+cargo install pdf2epub-rs
+```
+
+The crates.io package is a source crate; on first run it verifies and downloads the pinned
+PDFium library into the per-user cache (or use your own with `--pdfium-lib`/`PDFIUM_PATH`).
+Self-contained archives with PDFium already bundled are attached to GitHub Releases.
+
 ## Prebuilt binaries (GitHub Releases)
 
 Every GitHub Release attaches self-contained archives for the supported targets; PDFium
@@ -61,8 +71,8 @@ one top-level folder with the executable, the matching PDFium library beside it,
 
 ```bash
 sha256sum -c SHA256SUMS   # after downloading SHA256SUMS next to the archive
-tar -xzf pdf2epub-rs-v0.1.0-alpha.4-x86_64-unknown-linux-gnu.tar.gz
-cd pdf2epub-rs-v0.1.0-alpha.4-x86_64-unknown-linux-gnu
+tar -xzf pdf2epub-rs-v0.1.0-alpha.5-x86_64-unknown-linux-gnu.tar.gz
+cd pdf2epub-rs-v0.1.0-alpha.5-x86_64-unknown-linux-gnu
 ./pdf2epub-rs input.pdf output
 ```
 
@@ -255,11 +265,11 @@ PDF2EPUB_PDFIUM_URL=https://mirror.example/pdfium-linux-x64.tgz PDF2EPUB_PDFIUM_
 
 ## Releases & versioning
 
-Current version: `0.1.0-alpha.4` (from `Cargo.toml`).
+Current version: `0.1.0-alpha.5` (from `Cargo.toml`).
 
 While the project is pre-1.0, version bumps are limited to **patch and pre-release
 identifiers only** (no minor/major bumps until the format and CLI are comfortable):
-`0.1.0-alpha.1` → `0.1.0-alpha.4` → `0.1.1` → `0.1.1-alpha.1`.
+`0.1.0-alpha.1` → `0.1.0-alpha.5` → `0.1.1` → `0.1.1-alpha.1`.
 
 **crates.io publishing is not done yet** — GitHub Releases are the distribution channel.
 
@@ -270,7 +280,7 @@ Release workflow:
 2. Open a PR to `main`; CI runs `cargo test --locked` and `cargo build --release --locked`
    on Linux with PDFium fetched.
 3. After merge, create and push a tag that matches `Cargo.toml` exactly:
-   `git tag v<version> && git push origin v<version>` (for example `v0.1.0-alpha.4`).
+   `git tag v<version> && git push origin v<version>` (for example `v0.1.0-alpha.5`).
 4. The release workflow validates the tag against `Cargo.toml` (it fails on any
    mismatch), runs the tests, builds the four archives above, generates `SHA256SUMS`, and
    creates the GitHub Release marked **pre-release** (all 0.x releases and hyphenated
