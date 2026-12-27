@@ -1,10 +1,8 @@
 // PDFium-based extraction: outline, metadata, text lines, images, paths, rendering.
 
 use crate::model::*;
-use crate::text::{collapse_ws, normalize_text, normalize_title};
 use image::{ImageFormat, DynamicImage};
 use pdfium_render::prelude::*;
-use std::collections::HashMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
@@ -51,6 +49,7 @@ pub fn platform_pdfium_lib_names() -> &'static [&'static str] {
 /// Ordered search path for PDFium shared libraries, relative to the current
 /// directory unless an absolute base (executable directory or manifest
 /// directory) is supplied.
+#[cfg(test)]
 fn pdfium_lib_candidates(
     names: &[&str],
     env_path: Option<&Path>,
@@ -89,10 +88,6 @@ fn pdfium_lib_candidates(
 
 fn first_existing_file(candidates: &[PathBuf]) -> Option<PathBuf> {
     candidates.iter().find(|p| p.is_file()).cloned()
-}
-
-pub fn locate_pdfium_lib(cli_arg: Option<&str>) -> Result<PathBuf, String> {
-    locate_pdfium_lib_with_options(cli_arg, false)
 }
 
 /// Locate PDFium in strict precedence order:
@@ -548,7 +543,7 @@ fn media_type_for_ext(ext: &str) -> String {
         "gif" => "image/gif".to_string(),
         "webp" => "image/webp".to_string(),
         "svg" => "image/svg+xml".to_string(),
-        other => format!("application/octet-stream"),
+        _ => "application/octet-stream".to_string(),
     }
 }
 
@@ -594,9 +589,7 @@ pub fn register_bytes(
     registry.entries.push(ImageEntry {
         filename: filename.clone(),
         data,
-        ext: ext.clone(),
         media_type: media_type_for_ext(&ext),
-        sha: sha.clone(),
     });
     registry.by_hash.insert(sha, filename.clone());
     if is_cover && registry.cover_filename.is_none() {
@@ -659,11 +652,9 @@ pub fn extract_objects(
                     registry.placements += 1;
                     images.push(ImageRef {
                         filename,
-                        page: page_index,
                         bbox,
                         alt: String::new(),
                         caption: String::new(),
-                        is_vector: false,
                         is_formula: false,
                     });
                 }
@@ -689,34 +680,6 @@ pub fn extract_objects(
     images.sort_by(|a, b| a.bbox.1.partial_cmp(&b.bbox.1).unwrap_or(std::cmp::Ordering::Equal)
         .then(a.bbox.0.partial_cmp(&b.bbox.0).unwrap_or(std::cmp::Ordering::Equal)));
     ScannedObjects { images, paths }
-}
-
-pub fn extract_page_data(
-    doc: &PdfDocument,
-    page_index: usize,
-    registry: &mut ImageRegistry,
-    warnings: &mut Vec<String>,
-    options: &Options,
-) -> Result<PageData, String> {
-    let page = doc.pages().get(page_index as i32).map_err(|e| format!("page {}: {:?}", page_index + 1, e))?;
-    let (width, height) = page_size(&page);
-    let lines = extract_lines(&page, page_index, height)?;
-    let objs = extract_objects(doc, &page, page_index, height, registry, warnings);
-    Ok(PageData {
-        index: page_index,
-        width,
-        height,
-        lines,
-        images: objs.images,
-        tables: Vec::new(),
-        paths: objs.paths.into_iter().map(|p| p.bbox).collect(),
-        gutters: Vec::new(),
-        spanning_ys: Vec::new(),
-        col_margins: Vec::new(),
-        num_cols: 1,
-        median_advance: 0.0,
-        ai_items: Vec::new(),
-    })
 }
 
 pub fn render_page_png(doc: &PdfDocument, page_index: usize, dpi: f32) -> Result<Vec<u8>, String> {
@@ -763,7 +726,7 @@ mod tests {
 
     #[test]
     fn explicit_missing_pdfium_path_is_an_error() {
-        let err = locate_pdfium_lib(Some("/definitely/missing/libpdfium.so"))
+        let err = locate_pdfium_lib_with_options(Some("/definitely/missing/libpdfium.so"), false)
             .expect_err("explicit missing path must error");
         assert!(err.contains("/definitely/missing/libpdfium.so"), "err={}", err);
         assert!(err.contains("--pdfium-lib"), "err={}", err);

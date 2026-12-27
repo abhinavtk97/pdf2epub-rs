@@ -4,7 +4,7 @@
 # Usage: scripts/package-release.sh [TAG] [TARGET]
 #
 # Environment:
-#   RELEASE_TAG (or GITHUB_REF_NAME)  release tag, e.g. v0.1.0-alpha.3
+#   RELEASE_TAG (or GITHUB_REF_NAME)  release tag, e.g. v0.1.0-alpha.4
 #   TARGET       Rust target triple (default: host target from rustc)
 #   DIST_DIR     output directory (default: <repo>/dist)
 #   SKIP_BUILD=1 skip cargo build (the release binary must already exist)

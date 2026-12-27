@@ -114,21 +114,13 @@ impl Platform {
         }
     }
 
-    pub fn url(self) -> &'static str {
-        match self {
-            Platform::LinuxX64 => {
-                "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8230/pdfium-linux-x64.tgz"
-            }
-            Platform::MacArm64 => {
-                "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8230/pdfium-mac-arm64.tgz"
-            }
-            Platform::MacX64 => {
-                "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8230/pdfium-mac-x64.tgz"
-            }
-            Platform::WinX64 => {
-                "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F8230/pdfium-win-x64.tgz"
-            }
-        }
+    pub fn url(self) -> String {
+        let tag = PDFIUM_TAG.replace('/', "%2F");
+        format!(
+            "https://github.com/bblanchon/pdfium-binaries/releases/download/{}/{}",
+            tag,
+            self.asset()
+        )
     }
 
     /// Exact member path inside the release archive.
@@ -193,7 +185,6 @@ impl Platform {
 /// Everything needed for one verified download/install target.
 #[derive(Clone, Debug)]
 pub struct FetchSpec {
-    pub platform: Platform,
     pub member: &'static str,
     pub lib_name: &'static str,
     pub url: String,
@@ -212,10 +203,9 @@ pub struct FetchSpec {
 impl FetchSpec {
     pub fn pinned(platform: Platform) -> Self {
         FetchSpec {
-            platform,
             member: platform.archive_member(),
             lib_name: platform.lib_name(),
-            url: platform.url().to_string(),
+            url: platform.url(),
             archive_sha256: platform.archive_sha256().to_string(),
             lib_sha256: platform.lib_sha256().to_string(),
             archive_size: Some(platform.archive_size()),
@@ -238,7 +228,6 @@ impl FetchSpec {
         let lib_sha256 = normalize_sha256("PDF2EPUB_PDFIUM_LIB_SHA256", lib_sha256)?;
         let cache_key = format!("custom-{}", &archive_sha256[..16]);
         Ok(FetchSpec {
-            platform,
             member: platform.archive_member(),
             lib_name: platform.lib_name(),
             url: url.to_string(),
@@ -1085,10 +1074,6 @@ pub fn ensure_cached_pdfium(
     no_download: bool,
 ) -> Result<PathBuf, String> {
     let cache_file = cache_lib_path(cache_root, &spec.cache_key, spec.lib_name);
-    let cache_dir = cache_file
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(|| cache_root.join("pdfium").join(&spec.cache_key));
     let check = validate_cached_library(&cache_file, spec);
     match &check {
         CacheCheck::Valid => return Ok(cache_file),

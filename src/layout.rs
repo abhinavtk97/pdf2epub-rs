@@ -6,7 +6,6 @@ use crate::pdf;
 use crate::text::*;
 use pdfium_render::prelude::*;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
 
 pub struct BuildResult {
     pub output_sections: Vec<Section>,
@@ -460,7 +459,6 @@ pub fn detect_tables(pd: &mut PageData) {
                         pd.lines[idx].flags.table_cell = true;
                     }
                     found.push(TableBlock {
-                        page: pd.index,
                         bbox,
                         rows: table_rows,
                         has_header,
@@ -546,11 +544,9 @@ pub fn detect_vector_figures_and_formulas(
                     registry.placements += 1;
                     pd.images.push(ImageRef {
                         filename,
-                        page: pd.index,
                         bbox: (0.0, 0.0, pd.width, pd.height),
                         alt: String::new(),
                         caption: String::new(),
-                        is_vector: true,
                         is_formula: false,
                     });
                 }
@@ -608,11 +604,9 @@ pub fn detect_vector_figures_and_formulas(
                     registry.placements += 1;
                     pd.images.push(ImageRef {
                         filename,
-                        page: pd.index,
                         bbox: (cluster.x0, cluster.y0, cluster.x1, cluster.y1),
                         alt: String::new(),
                         caption: String::new(),
-                        is_vector: true,
                         is_formula: false,
                     });
                     // Text labels inside the vector region are now rendered in
@@ -676,11 +670,9 @@ pub fn detect_vector_figures_and_formulas(
                         registry.placements += 1;
                         pd.images.push(ImageRef {
                             filename,
-                            page: pd.index,
                             bbox: (bbox.x0, bbox.y0, bbox.x1, bbox.y1),
                             alt: texts.join(" "),
                             caption: texts.join(" "),
-                            is_vector: true,
                             is_formula: true,
                         });
                         for idx in group {
@@ -1378,7 +1370,6 @@ pub fn build_section_content(
     }
     section.hanging = hanging;
     section.hanging_kind = hanging_kind.clone();
-    let indent_threshold = margin + 1.12 * body_size;
     for pd in pages.iter_mut() {
         pd.median_advance = median_advance_for_page(pd, body_size);
     }
@@ -1723,7 +1714,7 @@ pub fn build_section_content(
                     }
 
                     // Paragraph reflow rules.
-                    let mut start_new = false;
+                    let mut start_new;
                     if current_lines.is_empty() {
                         start_new = true;
                     } else if line.flags.force_new {

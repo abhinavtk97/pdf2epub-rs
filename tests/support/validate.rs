@@ -219,7 +219,7 @@ pub fn validate_epub(
         .unwrap_or_else(|e| panic!("open epub {}: {}", epub_path.display(), e));
     let mut zip = zip::ZipArchive::new(file).expect("zip archive");
     let names: Vec<String> = (0..zip.len())
-        .map(|i| zip.by_index(i).unwrap().name().to_string())
+        .map(|i| zip.by_index(i).unwrap().name().unwrap().to_string())
         .collect();
     assert_eq!(
         names.first().map(|s| s.as_str()),

@@ -198,7 +198,7 @@ impl OpenedEpub {
         let file = fs::File::open(path).unwrap_or_else(|e| panic!("open {}: {}", path.display(), e));
         let mut archive = ZipArchive::new(file).expect("zip archive");
         let names: Vec<String> = (0..archive.len())
-            .map(|i| archive.by_index(i).unwrap().name().to_string())
+            .map(|i| archive.by_index(i).unwrap().name().unwrap().to_string())
             .collect();
         OpenedEpub { names, archive }
     }
