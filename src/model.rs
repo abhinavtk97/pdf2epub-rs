@@ -21,8 +21,6 @@ pub struct LineFlags {
     pub drop_cont: bool,
     pub header_footer: bool,
     pub caption: bool,
-    pub list_item: bool,
-    pub heading: bool,
     pub table_cell: bool,
     pub footnote: bool,
 }
@@ -48,11 +46,9 @@ pub struct Line {
 #[derive(Clone, Debug)]
 pub struct ImageRef {
     pub filename: String,
-    pub page: usize,
     pub bbox: (f32, f32, f32, f32),
     pub alt: String,
     pub caption: String,
-    pub is_vector: bool,
     pub is_formula: bool,
 }
 
@@ -68,7 +64,6 @@ impl Bbox {
     pub fn width(&self) -> f32 { self.x1 - self.x0 }
     pub fn height(&self) -> f32 { self.y1 - self.y0 }
     pub fn cx(&self) -> f32 { (self.x0 + self.x1) * 0.5 }
-    pub fn cy(&self) -> f32 { (self.y0 + self.y1) * 0.5 }
     pub fn area(&self) -> f32 { self.width().max(0.0) * self.height().max(0.0) }
     pub fn overlaps(&self, other: &Bbox, pad: f32) -> bool {
         self.x0 < other.x1 + pad && self.x1 > other.x0 - pad
@@ -86,7 +81,6 @@ impl Bbox {
 
 #[derive(Clone, Debug)]
 pub struct TableBlock {
-    pub page: usize,
     pub bbox: Bbox,
     pub rows: Vec<Vec<String>>,
     pub has_header: bool,
@@ -114,9 +108,7 @@ pub struct PageData {
 pub struct ImageEntry {
     pub filename: String,
     pub data: Vec<u8>,
-    pub ext: String,
     pub media_type: String,
-    pub sha: String,
 }
 
 #[derive(Default)]

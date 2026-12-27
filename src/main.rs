@@ -13,7 +13,7 @@ use model::*;
 use pdfium_render::prelude::*;
 use serde_json::json;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Instant;
 
 fn usage() -> &'static str {
