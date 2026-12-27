@@ -68,16 +68,17 @@ example Tesseract, marker-pdf, or your own script) through the `--ai-fallback` h
 
 ## Install
 
-Published versions are currently pre-releases (`0.1.0-alpha.x`). Plain
-`cargo install pdf2epub-rs` may not select a pre-release, so pin the version explicitly:
+`cargo install pdf2epub-rs` picks up the latest stable release (`0.1.0`); pre-release
+versions must be requested explicitly with `--version <pre-release>`. The project is
+still pre-1.0, so minor/major behavior and CLI details may evolve:
 
 ```bash
-cargo install pdf2epub-rs --version 0.1.0-alpha.5
+cargo install pdf2epub-rs
+cargo install pdf2epub-rs --version 0.1.0          # pin the stable release
+cargo install pdf2epub-rs --version 0.1.1-alpha.1  # install a pre-release
 ```
 
-After a stable release is published, plain `cargo install pdf2epub-rs` will pick it up;
-`--version <version>` remains available for pinning any release. To build the latest
-`main` directly from source instead:
+To build the latest `main` directly from source instead:
 
 ```bash
 cargo install --git https://github.com/abhinavtk97/pdf2epub-rs --locked
@@ -108,8 +109,8 @@ one top-level folder with the executable, the matching PDFium library beside it,
 
 ```bash
 sha256sum -c SHA256SUMS   # Linux; on macOS use: shasum -a 256 -c SHA256SUMS
-tar -xzf pdf2epub-rs-v0.1.0-alpha.5-x86_64-unknown-linux-gnu.tar.gz
-cd pdf2epub-rs-v0.1.0-alpha.5-x86_64-unknown-linux-gnu
+tar -xzf pdf2epub-rs-v0.1.0-x86_64-unknown-linux-gnu.tar.gz
+cd pdf2epub-rs-v0.1.0-x86_64-unknown-linux-gnu
 ./pdf2epub-rs input.pdf output
 ```
 
@@ -117,9 +118,10 @@ On Windows unzip the archive and run `pdf2epub-rs.exe` from the extracted folder
 `--pdfium-lib` flag or `scripts/fetch-pdfium.sh` run is needed: the binary finds the PDFium
 library in its own directory. Release archives **never auto-download** PDFium; absent an
 explicit `--pdfium-lib` / `PDFIUM_PATH`, the bundled library beside the executable always
-takes precedence over the cache and the network. Releases are marked **pre-release** while
-the project is in `0.x` / alpha; download links and `SHA256SUMS` are on the GitHub Releases
-page.
+takes precedence over the cache and the network. Stable tags (no hyphen, for example
+`v0.1.0`) publish normal GitHub Releases, while tags with a pre-release suffix (for example
+`v0.1.1-alpha.1`) are marked **pre-release**; download links and `SHA256SUMS` are on the
+GitHub Releases page.
 
 ## Build
 
@@ -485,29 +487,33 @@ any real network.
 - **Release** ([`.github/workflows/release.yml`](.github/workflows/release.yml)): validates
   that the pushed tag matches `Cargo.toml`, runs `cargo test --locked`, builds the four
   platform archives with pinned/verified PDFium, writes `SHA256SUMS`, publishes a GitHub
-  pre-release, and publishes to crates.io via Trusted Publishing (OIDC, no stored token;
-  skips if the version is already on crates.io).
+  Release (pre-release only for hyphenated pre-release tags), and publishes to crates.io
+  via Trusted Publishing (OIDC, no stored token; skips if the version is already on
+  crates.io).
 - CI does not currently run `cargo fmt --check` or `cargo clippy` gates.
 
 ## Releases & versioning
 
-Current version: `0.1.0-alpha.5` (from `Cargo.toml`).
+Current version: `0.1.0` (from `Cargo.toml`). See [CHANGELOG.md](CHANGELOG.md) for release
+history.
 
 While the project is pre-1.0, version bumps are limited to **patch and pre-release
 identifiers only** (no minor/major bumps until the format and CLI are comfortable):
-`0.1.0-alpha.1` → `0.1.0-alpha.5` → `0.1.1` → `0.1.1-alpha.1`.
+`0.1.0` → `0.1.1` → `0.1.1-alpha.1`.
 
-Distribution is via GitHub Releases (pre-release archives + `SHA256SUMS`) and crates.io
-(source crate published by Trusted Publishing).
+Distribution is via GitHub Releases (platform archives + `SHA256SUMS`) and crates.io
+(source crate published by Trusted Publishing). Stable tags without a hyphen (for example
+`v0.1.0`) publish normal GitHub Releases; tags with a pre-release suffix containing `-`
+(for example `v0.1.1-alpha.1`) publish **pre-releases**.
 
 Release process:
 
-1. Bump `version` in `Cargo.toml` and update `Cargo.lock` (for example with
-   `cargo check` or `cargo build`).
+1. Bump `version` in `Cargo.toml`, update `Cargo.lock` (for example with `cargo check` or
+   `cargo build`), and update [CHANGELOG.md](CHANGELOG.md).
 2. Open a PR to `main`; CI runs `cargo test --locked` and `cargo build --release --locked`
    on `ubuntu-latest` with PDFium fetched.
 3. After merge, create and push a tag that matches `Cargo.toml` exactly:
-   `git tag v<version> && git push origin v<version>` (for example `v0.1.0-alpha.5`).
+   `git tag v<version> && git push origin v<version>` (for example `v0.1.0`).
 4. `.github/workflows/release.yml` runs four jobs:
    - **validate** — verifies the tag equals `v<Cargo.toml version>` (fails on any
      mismatch), fetches PDFium, and runs `cargo test --locked`.
@@ -519,7 +525,8 @@ Release process:
      `scripts/package-release.sh`, and uploads it.
    - **publish** — downloads the four archives, requires exactly four, creates
      `SHA256SUMS`, refuses to overwrite an existing GitHub Release, and creates the GitHub
-     Release marked **pre-release** (`gh release create --prerelease --generate-notes`).
+     Release with `--generate-notes`. Tags containing `-` (for example `v0.1.1-alpha.1`)
+     also get `--prerelease`; stable tags (for example `v0.1.0`) create a normal release.
    - **publish-crate** — checks the crates.io sparse index and skips if this exact version
      is already published; otherwise authenticates with crates.io Trusted Publishing via
      `rust-lang/crates-io-auth-action@v1` (OIDC `id-token: write`, no stored token) and
@@ -532,8 +539,7 @@ crates.io Trusted Publisher configuration for this repository (set on crates.io)
 - Environment: none (leave blank)
 
 The `publish-crate` job requests `id-token: write` and does not use a stored
-`CARGO_REGISTRY_TOKEN` secret. The release workflow currently marks every GitHub Release
-as **pre-release**.
+`CARGO_REGISTRY_TOKEN` secret.
 
 ## Limitations / caveats
 
